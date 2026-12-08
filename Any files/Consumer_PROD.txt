@@ -1,0 +1,39 @@
+
+using ClaimsKafkaConsumer;
+using ClaimsKafkaConsumer.Models;
+using ClaimsKafkaConsumer.Services;
+using Microsoft.Extensions.Hosting.WindowsServices;
+
+Host.CreateDefaultBuilder(args)
+    .UseContentRoot(AppContext.BaseDirectory)
+    .UseWindowsService(options =>
+    {
+        options.ServiceName = "Claims Kafka Consumer";
+    })
+    .ConfigureAppConfiguration((context, config) =>
+    {
+        var configPath =
+            @"C:\ProgramData\Wipro\ClaimsKafka\Consumer\appsettings.Production.json";
+
+        config.AddJsonFile(
+            configPath,
+            optional: false,
+            reloadOnChange: true);
+
+        // Environment variables override JSON settings.
+        config.AddEnvironmentVariables();
+    })
+    .ConfigureServices((hostContext, services) =>
+    {
+        var connectionString =
+            hostContext.Configuration.GetConnectionString("DefaultConnection")
+            ?? throw new InvalidOperationException(
+                "SQL connection string is missing.");
+
+        services.AddSingleton<IClaimRepository>(
+            _ => new ClaimRepository(connectionString));
+
+        services.AddHostedService<Worker>();
+    })
+    .Build()
+    .Run();

@@ -1,0 +1,31 @@
+
+using ClaimsKafkaProducer;
+using ClaimsKafkaProducer.Services;
+using Microsoft.Extensions.Hosting.WindowsServices;
+
+Host.CreateDefaultBuilder(args)
+    .UseContentRoot(AppContext.BaseDirectory)
+    .UseWindowsService(options =>
+    {
+        options.ServiceName = "Claims Kafka Producer";
+    })
+    .ConfigureAppConfiguration((context, config) =>
+    {
+        var configPath =
+            @"C:\ProgramData\Wipro\ClaimsKafka\Producer\appsettings.Production.json";
+
+        config.AddJsonFile(
+            configPath,
+            optional: false,
+            reloadOnChange: true);
+
+        config.AddEnvironmentVariables();
+    })
+    .ConfigureServices((hostContext, services) =>
+    {
+        services.AddSingleton<DatabaseService>();
+        services.AddSingleton<KafkaProducerService>();
+        services.AddHostedService<Worker>();
+    })
+    .Build()
+    .Run();
