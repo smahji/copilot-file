@@ -1,4 +1,4 @@
-dotnet publish .\ClaimsKafkaConsumer\ClaimsKafkaConsumer.csproj `
+dotnet publish .\ClaimsKafkaConsumer.csproj `
     -c Release `
     -r win-x64 `
     --self-contained true `
@@ -8,7 +8,7 @@ dotnet publish .\ClaimsKafkaConsumer\ClaimsKafkaConsumer.csproj `
 
 
 
-    dotnet publish .\ClaimsKafkaProducer\ClaimsKafkaProducer.csproj `
+    dotnet publish .\ClaimsKafkaProducer.csproj `
     -c Release `
     -r win-x64 `
     --self-contained true `
