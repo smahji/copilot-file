@@ -194,3 +194,250 @@ Before starting your Windows Services, test the SQL connection using the actual 
 This is particularly important with Windows Integrated Authentication.
 
 If the SQL connection fails under the service identity, the application will also fail.
+
+
+
+Step 9. Register the applications as Windows Services
+Now we reach the actual installation of your background applications.
+
+Until now, you have only copied the application files onto the server.
+
+They are not yet registered as Windows Services.
+9.1 What is a Windows Service?
+Think of a Windows Service as an application that runs in the background without requiring someone to open it manually.
+
+For example:
+- SQL Server runs as a Windows Service.
+- Windows Update runs as a Windows Service.
+- Your Kafka Consumer will run as a Windows Service.
+- Your Kafka Producer will run as a Windows Service.
+Once installed, Windows can start these applications automatically whenever the server starts.
+9.2 Verify the executable files
+Open PowerShell as Administrator.
+
+Run:
+Test-Path "C:\Program Files\Wipro\ClaimsKafkaConsumer\ClaimsKafkaConsumer.exe"
+
+
+And:
+Test-Path "C:\Program Files\Wipro\ClaimsKafkaProducer\ClaimsKafkaProducer.exe"
+
+
+Both commands should return:
+True
+
+
+If either returns False, check the published folder and executable filename.
+9.3 Register the Consumer
+Execute:
+New-Service `
+    -Name "ClaimsKafkaConsumer" `
+    -BinaryPathName '"C:\Program Files\Wipro\ClaimsKafkaConsumer\ClaimsKafkaConsumer.exe"' `
+    -DisplayName "Wipro Claims Kafka Consumer" `
+    -Description "Consumes inbound Kafka inventory and saves claims into SQL Server." `
+    -StartupType Automatic
+
+
+What happened?
+
+Windows has registered your consumer application in its Service Control Manager.
+
+It has not necessarily started the application yet.
+9.4 Register the Producer
+Execute:
+New-Service `
+    -Name "ClaimsKafkaProducer" `
+    -BinaryPathName '"C:\Program Files\Wipro\ClaimsKafkaProducer\ClaimsKafkaProducer.exe"' `
+    -DisplayName "Wipro Claims Kafka Producer" `
+    -Description "Publishes processed claim responses from SQL outbox to Kafka." `
+    -StartupType Automatic
+
+
+You now have two registered services.
+9.5 Verify that both services exist
+Execute:
+Get-Service ClaimsKafkaConsumer
+Get-Service ClaimsKafkaProducer
+
+
+Initially, the status will likely be:
+Stopped
+
+
+That is normal. We have registered them but haven't started them.
+
+You can also open the Windows Services management console:
+1. Press Windows + R.
+2. Type services.msc.
+3. Press Enter.
+You should see:
+- Wipro Claims Kafka Consumer
+- Wipro Claims Kafka Producer
+
+
+
+
+
+
+
+
+coretechnologies.com
+
+
+9.6 Configure the service account
+Now we need to tell Windows which account should run each application.
+
+In services.msc:
+1. Double-click Wipro Claims Kafka Consumer.
+2. Open the Log On tab.
+3. Select This account.
+4. Enter:
+   DOMAIN\svcClaimsKafkaConsumer
+5. Enter the account password.
+6. Click Apply.
+Repeat for the producer using:
+DOMAIN\svcClaimsKafkaProducer
+
+
+If you use gMSA, the configuration is different: use the managed account name ending in $ and leave the password blank.
+
+Windows may grant the Log on as a service right when configuring the account, but if it doesn't, an administrator must grant that right through Local Security Policy or Group Policy.
+9.7 Configure automatic startup
+While still in the service Properties window, open the General tab.
+
+Set:
+Startup type: Automatic
+
+
+You can also use PowerShell:
+Set-Service ClaimsKafkaConsumer -StartupType Automatic
+Set-Service ClaimsKafkaProducer -StartupType Automatic
+
+
+I recommend Automatic (Delayed Start) for these applications if your infrastructure team prefers waiting for network and SQL services to initialize.
+
+The Kafka applications should also have retry handling for temporary startup connectivity failures.
+
+Step 10. Configure automatic recovery
+Imagine this scenario:
+
+Your producer is running perfectly.
+
+At some point, a network issue causes the application to crash.
+
+Without recovery settings, the producer remains stopped until someone manually starts it.
+
+We can configure Windows to attempt restarting it automatically.
+10.1 Configure consumer recovery
+Execute:
+sc.exe failure ClaimsKafkaConsumer reset= 86400 actions= restart/60000/restart/60000/restart/60000
+
+
+10.2 Configure producer recovery
+sc.exe failure ClaimsKafkaProducer reset= 86400 actions= restart/60000/restart/60000/restart/60000
+
+
+What do these values mean?
+Setting	Meaning
+reset=86400	Reset the failure counter after 24 hours
+First restart	Restart after 60 seconds
+Second restart	Restart after another 60 seconds
+Third restart	Restart after another 60 seconds
+
+You can verify the settings:
+sc.exe qfailure ClaimsKafkaConsumer
+sc.exe qfailure ClaimsKafkaProducer
+
+
+10.3 Important: Recovery is not the same as application error handling
+Suppose Kafka becomes temporarily unavailable.
+
+Your consumer may remain alive while continuously encountering errors.
+
+Windows does not necessarily consider this a service failure because the process has not exited.
+
+Therefore, your C# worker should handle transient Kafka and SQL errors appropriately, with logging and retry/backoff.
+
+Also, your producer should not mark a message as sent until Kafka confirms successful delivery.
+
+Your existing producer already waits for ProduceAsync() before calling MarkAsSentAsync(). Retain that behaviour.
+
+Step 11. Configure and verify production settings
+Now let's verify that the services will actually read the production configuration.
+11.1 Consumer configuration
+Open:
+C:\ProgramData\Wipro\ClaimsKafka\Consumer\appsettings.Production.json
+
+
+Check these settings:
+Configuration	What to verify
+BootstrapServers	Production Kafka broker list
+ConsumerTopic	Production inbound topic
+ConsumerGroup	Approved production consumer group
+SslCaLocation	Existing CA certificate path
+SslCertificateLocation	Existing client certificate path
+SslKeyLocation	Existing private key path
+SQL connection	Production SQL Server and database
+
+11.2 Producer configuration
+Open:
+C:\ProgramData\Wipro\ClaimsKafka\Producer\appsettings.Production.json
+
+
+Check:
+Configuration	What to verify
+BootstrapServers	Production Kafka broker list
+ProducerTopic	Production outbound topic
+ClientId	Producer production client ID
+Certificate paths	Correct certificate locations
+SQL connection	Correct database
+BatchSize	Approved processing batch
+PollingIntervalSeconds	Approved polling frequency
+MaxRetryCount	Approved retry count
+
+11.3 Set the production environment
+Your application should run with the production environment name.
+
+The following command sets it machine-wide:
+[Environment]::SetEnvironmentVariable(
+    "DOTNET_ENVIRONMENT",
+    "Production",
+    "Machine"
+)
+
+
+However, because your Program.cs explicitly loads appsettings.Production.json, the file will be loaded regardless of this environment variable.
+
+The variable is still useful if you later use other environment-specific .NET settings.
+
+Important: Restart the services after modifying environment variables.
+11.4 Configure the certificate password
+Do not put the real certificate password into the source code or an ordinary shared configuration file.
+
+For a quick controlled test, you can set an environment variable:
+[Environment]::SetEnvironmentVariable(
+    "Kafka__SslKeyPassword",
+    "YOUR_PRODUCTION_PASSWORD",
+    "Machine"
+)
+
+
+This is an example of configuration overriding the JSON file.
+
+However, machine-level environment variables are not a proper secret vault. For production, use an organization-approved protected secret store. DPAPI or a secrets manager can be appropriate depending on your infrastructure.
+
+If you choose an environment variable temporarily, restrict administrative access to the server and avoid displaying or logging its value.
+11.5 Check that the certificate files exist
+Run:
+Test-Path "C:\ProgramData\Wipro\ClaimsKafka\Certificates\ca.crt"
+
+Test-Path "C:\ProgramData\Wipro\ClaimsKafka\Certificates\cert.pem"
+
+Test-Path "C:\ProgramData\Wipro\ClaimsKafka\Certificates\key.pem"
+
+
+All three should return:
+True
+
+
+Remember that file existence alone doesn't confirm certificate validity or successful authentication. The actual Kafka connection test will verify that.
