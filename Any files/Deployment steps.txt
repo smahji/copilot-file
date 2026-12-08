@@ -1,0 +1,196 @@
+7.2 Decide which account will run the services
+You have two possible approaches.
+Recommended for production
+Option A: Dedicated service accounts
+
+Ask your Active Directory team for two accounts:
+DOMAIN\svcClaimsKafkaConsumer
+DOMAIN\svcClaimsKafkaProducer
+
+
+Advantages:
+- Separate permissions.
+- Better security.
+- Easier auditing.
+- Can be granted SQL Server permissions independently.
+  
+  Option B: Built-in Windows service accounts
+You can also use:
+NT AUTHORITY\LOCAL SERVICE
+
+
+This avoids creating domain accounts, but SQL Server and network access may require additional configuration.
+
+For your application, I would prefer dedicated domain accounts if your organization supports them.
+
+Can you use your Administrator account?
+
+Technically, yes. You can configure the services to run under your own account if you have the necessary rights.
+
+However, I strongly discourage this for production because:
+- Your password may expire.
+- Your account may be disabled.
+- Your account may have broader permissions than necessary.
+- A password change can cause both services to stop working.
+You can perform the entire setup yourself using your Administrator account while assigning separate service accounts to run the applications.
+7.3 Grant access to the application folders
+Let's assume your consumer service account is:
+DOMAIN\svcClaimsKafkaConsumer
+
+
+Execute:
+icacls "C:\Program Files\Wipro\ClaimsKafkaConsumer" /grant "DOMAIN\svcClaimsKafkaConsumer:(OI)(CI)RX" /T
+
+
+For the producer:
+icacls "C:\Program Files\Wipro\ClaimsKafkaProducer" /grant "DOMAIN\svcClaimsKafkaProducer:(OI)(CI)RX" /T
+
+
+What does this command do?
+Parameter	Meaning
+icacls	Windows tool for managing folder permissions
+/grant	Grants permission
+(OI)	Applies to files inside the folder
+(CI)	Applies to subfolders
+RX	Read and Execute
+/T	Applies recursively
+
+We are giving the service accounts permission to read and execute the applications, not modify them.
+7.4 Grant access to configuration files
+The consumer needs to read its configuration file.
+icacls "C:\ProgramData\Wipro\ClaimsKafka\Consumer" /grant "DOMAIN\svcClaimsKafkaConsumer:(OI)(CI)RX" /T
+
+
+The producer:
+icacls "C:\ProgramData\Wipro\ClaimsKafka\Producer" /grant "DOMAIN\svcClaimsKafkaProducer:(OI)(CI)RX" /T
+
+
+7.5 Grant access to SSL certificates
+Your Kafka applications need to read:
+ca.crt
+cert.pem
+key.pem
+
+
+Run:
+icacls "C:\ProgramData\Wipro\ClaimsKafka\Certificates" /grant "DOMAIN\svcClaimsKafkaConsumer:(OI)(CI)RX" /T
+
+
+And:
+icacls "C:\ProgramData\Wipro\ClaimsKafka\Certificates" /grant "DOMAIN\svcClaimsKafkaProducer:(OI)(CI)RX" /T
+
+
+These commands grant read and execute access. Make sure the private key is not readable by ordinary users. If your organization uses Windows certificate stores or an approved secret vault, follow that security design instead.
+7.6 Create the log folders
+Execute:
+New-Item -ItemType Directory -Force `
+-Path "C:\ProgramData\Wipro\ClaimsKafka\Logs\Consumer"
+
+New-Item -ItemType Directory -Force `
+-Path "C:\ProgramData\Wipro\ClaimsKafka\Logs\Producer"
+
+
+Grant write access:
+icacls "C:\ProgramData\Wipro\ClaimsKafka\Logs\Consumer" /grant "DOMAIN\svcClaimsKafkaConsumer:(OI)(CI)M" /T
+
+
+icacls "C:\ProgramData\Wipro\ClaimsKafka\Logs\Producer" /grant "DOMAIN\svcClaimsKafkaProducer:(OI)(CI)M" /T
+
+
+M means Modify permission, which allows the applications to create and update their log files.
+Step 7 verification
+
+Execute:
+icacls "C:\ProgramData\Wipro\ClaimsKafka\Certificates"
+
+
+Check whether the service accounts appear in the permission list.
+
+If they appear with the expected access, the folder permissions have been configured.
+
+Note: Replace DOMAIN and the example service account names with your actual account names. If you are using LocalService instead, use the appropriate Windows service identity in these commands.
+
+Step 8. Configure SQL Server access
+Your consumer and producer both communicate with SQL Server.
+
+This is an important step because your services will run under their service identities.
+8.1 Understand what your applications need from SQL Server
+Your architecture currently works like this:
+Consumer
+Reads from Kafka
+Inserts inventory into SQL Server
+
+Your existing inventory tables and rejected-message table
+
+VB.NET Automation
+Processes inventory
+Updates WCRPaymentLog and inserts outbox records
+
+Producer
+Reads pending outbox records
+Publishes AutomationResponse to Kafka
+
+Updates outbox status after delivery
+
+Therefore, the consumer and producer need different SQL permissions.
+Application	SQL operations
+Consumer	Execute inventory insertion procedure and save rejected messages
+Producer	Read pending outbox records and update delivery status
+
+8.2 Check your current SQL authentication
+Open your consumer production configuration.
+
+You previously used:
+"ConnectionStrings": {
+  "DefaultConnection": "Server=YOUR_SQL_SERVER;Database=YOUR_DATABASE;Trusted_Connection=True;"
+}
+
+
+Trusted_Connection=True means Windows Authentication.
+
+In simple terms, SQL Server identifies the Windows account running your application.
+
+If the consumer runs as:
+DOMAIN\svcClaimsKafkaConsumer
+
+
+SQL Server will see that identity when the application connects using Integrated Security.
+8.3 Ask SQL Server to grant permissions
+If you have SQL Server Management Studio (SSMS) access, open SSMS and connect using your Administrator account.
+
+For the consumer, your DBA can execute something like:
+USE [EIAutomationTeam02];
+GO
+
+CREATE USER [DOMAIN\svcClaimsKafkaConsumer]
+FOR LOGIN [DOMAIN\svcClaimsKafkaConsumer];
+GO
+
+
+Then grant the minimum required permissions:
+GRANT EXECUTE ON dbo.YourInventoryStoredProcedure
+TO [DOMAIN\svcClaimsKafkaConsumer];
+
+
+For rejected-message storage, grant the required insert permission on that table.
+
+For the producer:
+USE [EIAutomationTeam02];
+GO
+
+CREATE USER [DOMAIN\svcClaimsKafkaProducer]
+FOR LOGIN [DOMAIN\svcClaimsKafkaProducer];
+GO
+
+
+Grant permissions on the actual outbox table and procedures used by your producer.
+
+Important: These are examples, not scripts to execute blindly. Use the exact stored procedure and table names from your final tested application. Also, CREATE USER assumes the corresponding SQL Server login already exists.
+
+If your account has SQL Server security administrator privileges, you can create these logins yourself. Otherwise, your DBA needs to do this.
+8.4 Test SQL connectivity
+Before starting your Windows Services, test the SQL connection using the actual service identity.
+
+This is particularly important with Windows Integrated Authentication.
+
+If the SQL connection fails under the service identity, the application will also fail.
