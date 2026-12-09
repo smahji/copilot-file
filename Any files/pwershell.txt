@@ -14,3 +14,37 @@ dotnet publish .\ClaimsKafkaConsumer.csproj `
     --self-contained true `
     -p:PublishSingleFile=false `
     -o .\publish\ClaimsKafkaProducer
+
+
+
+---Error after deployment----
+Category: Microsoft.Extensions.Hosting.Internal.Host
+EventId: 9
+
+BackgroundService failed
+
+Exception: 
+Microsoft.Data.SqlClient.SqlException (0x80131904): Login failed for user 'MS\WP000218647$'.
+   at Microsoft.Data.SqlClient.SqlInternalConnection.OnError(SqlException exception, Boolean breakConnection, Action`1 wrapCloseInAction)
+   at Microsoft.Data.SqlClient.TdsParser.ThrowExceptionAndWarning(TdsParserStateObject stateObj, SqlCommand command, Boolean callerHasConnectionLock, Boolean asyncClose)
+   at Microsoft.Data.SqlClient.TdsParser.TryRun(RunBehavior runBehavior, SqlCommand cmdHandler, SqlDataReader dataStream, BulkCopySimpleResultSet bulkCopyHandler, TdsParserStateObject stateObj, Boolean& dataReady)
+   at Microsoft.Data.SqlClient.TdsParser.Run(RunBehavior runBehavior, SqlCommand cmdHandler, SqlDataReader dataStream, BulkCopySimpleResultSet bulkCopyHandler, TdsParserStateObject stateObj)
+   at Microsoft.Data.SqlClient.SqlInternalConnectionTds.CompleteLogin(Boolean enlistOK)
+   at Microsoft.Data.SqlClient.SqlInternalConnectionTds.AttemptOneLogin(ServerInfo serverInfo, String newPassword, SecureString newSecurePassword, TimeoutTimer timeout, Boolean withFailover)
+   at Microsoft.Data.SqlClient.SqlInternalConnectionTds.LoginNoFailover(ServerInfo serverInfo, String newPassword, SecureString newSecurePassword, Boolean redirectedUserInstance, SqlConnectionString connectionOptions, SqlCredential credential, TimeoutTimer timeout)
+   at Microsoft.Data.SqlClient.SqlInternalConnectionTds.OpenLoginEnlist(TimeoutTimer timeout, SqlConnectionString connectionOptions, SqlCredential credential, String newPassword, SecureString newSecurePassword, Boolean redirectedUserInstance)
+   at Microsoft.Data.SqlClient.SqlInternalConnectionTds..ctor(DbConnectionPoolIdentity identity, SqlConnectionString connectionOptions, SqlCredential credential, Object providerInfo, String newPassword, SecureString newSecurePassword, Boolean redirectedUserInstance, SqlConnectionString userConnectionOptions, SessionData reconnectSessionData, Boolean applyTransientFaultHandling, String accessToken, DbConnectionPool pool, Func`3 accessTokenCallback)
+   at Microsoft.Data.SqlClient.SqlConnectionFactory.CreateConnection(DbConnectionOptions options, DbConnectionPoolKey poolKey, Object poolGroupProviderInfo, DbConnectionPool pool, DbConnection owningConnection, DbConnectionOptions userOptions)
+   at Microsoft.Data.ProviderBase.DbConnectionFactory.CreatePooledConnection(DbConnectionPool pool, DbConnection owningObject, DbConnectionOptions options, DbConnectionPoolKey poolKey, DbConnectionOptions userOptions)
+   at Microsoft.Data.ProviderBase.DbConnectionPool.CreateObject(DbConnection owningObject, DbConnectionOptions userOptions, DbConnectionInternal oldConnection)
+   at Microsoft.Data.ProviderBase.DbConnectionPool.UserCreateRequest(DbConnection owningObject, DbConnectionOptions userOptions, DbConnectionInternal oldConnection)
+   at Microsoft.Data.ProviderBase.DbConnectionPool.TryGetConnection(DbConnection owningObject, UInt32 waitForMultipleObjectsTimeout, Boolean allowCreate, Boolean onlyOneCheckConnection, DbConnectionOptions userOptions, DbConnectionInternal& connection)
+   at Microsoft.Data.ProviderBase.DbConnectionPool.WaitForPendingOpen()
+--- End of stack trace from previous location ---
+   at ClaimsKafkaConsumer.Services.ClaimRepository.InsertInventoryAsync(InboundClaim claim, CancellationToken cancellationToken) in C:\Users\smahji\source\repos\KAFKA_PROD\ClaimsKafkaConsumer\Services\ClaimRepository.cs:line 62
+   at ClaimsKafkaConsumer.Services.ClaimRepository.InsertInventoryAsync(InboundClaim claim, CancellationToken cancellationToken) in C:\Users\smahji\source\repos\KAFKA_PROD\ClaimsKafkaConsumer\Services\ClaimRepository.cs:line 65
+   at ClaimsKafkaConsumer.Services.ClaimRepository.InsertInventoryAsync(InboundClaim claim, CancellationToken cancellationToken) in C:\Users\smahji\source\repos\KAFKA_PROD\ClaimsKafkaConsumer\Services\ClaimRepository.cs:line 65
+   at ClaimsKafkaConsumer.Worker.ExecuteAsync(CancellationToken stoppingToken) in C:\Users\smahji\source\repos\KAFKA_PROD\ClaimsKafkaConsumer\Worker.cs:line 111
+   at Microsoft.Extensions.Hosting.Internal.Host.TryExecuteBackgroundServiceAsync(BackgroundService backgroundService)
+ClientConnectionId:2b3b1562-41a0-4174-8dc7-9dbc607948be
+Error Number:18456,State:1,Class:14
