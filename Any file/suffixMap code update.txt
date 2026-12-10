@@ -1,0 +1,192 @@
+' Builds suffixMap using this priority:
+' 1. EDS9
+' 2. Incoming Kafka JSON
+' 3. Default suffix 01 / CR / OPEN
+
+Public Function BuildSuffixMap(
+    icn As String,
+    fallbackStatus As String,
+    Optional incomingJsonPayload As String = Nothing
+) As List(Of KafkaSuffixMapItem)
+
+    Dim suffixMap As New List(Of KafkaSuffixMapItem)
+    Dim addedSuffixes As New HashSet(Of String)(StringComparer.OrdinalIgnoreCase)
+
+    '=========================================================
+    ' STEP 1: Try to get suffix information from EDS9
+    '=========================================================
+
+    If mdlVar.CurrentICNEDS9 IsNot Nothing AndAlso
+       mdlVar.CurrentICNEDS9.Length > 0 Then
+
+        For structureIndex As Integer =
+            mdlVar.CurrentICNEDS9.GetLowerBound(0) To
+            mdlVar.CurrentICNEDS9.GetUpperBound(0)
+
+            Dim suffixNumbers() As String =
+                mdlVar.CurrentICNEDS9(structureIndex).NBR
+
+            Dim suffixCodes() As String =
+                mdlVar.CurrentICNEDS9(structureIndex).PC
+
+            If suffixNumbers Is Nothing OrElse suffixCodes Is Nothing Then
+                Continue For
+            End If
+
+            Dim lastIndex As Integer =
+                Math.Min(suffixNumbers.GetUpperBound(0),
+                         suffixCodes.GetUpperBound(0))
+
+            For rowIndex As Integer = 0 To lastIndex
+
+                Dim suffixNumber As String =
+                    NormalizeSuffixNumber(suffixNumbers(rowIndex))
+
+                Dim suffixCode As String =
+                    If(suffixCodes(rowIndex), String.Empty).Trim()
+
+                If suffixNumber = String.Empty Then Continue For
+                If Not addedSuffixes.Add(suffixNumber) Then Continue For
+
+                Dim recordedStatus As String = Nothing
+                Dim key As String = MakeSuffixKey(icn, suffixNumber)
+
+                If Not _suffixFinalStatus.TryGetValue(key, recordedStatus) Then
+                    recordedStatus =
+                        If(String.IsNullOrWhiteSpace(fallbackStatus),
+                           "OPEN",
+                           fallbackStatus.Trim().ToUpperInvariant())
+                End If
+
+                suffixMap.Add(New KafkaSuffixMapItem With {
+                    .SfxCd = suffixCode,
+                    .SfxNbr = suffixNumber,
+                    .SfxStatus = recordedStatus
+                })
+
+            Next
+        Next
+
+    End If
+
+    ' If EDS9 provided suffixes, use them.
+    If suffixMap.Count > 0 Then
+        Return suffixMap
+    End If
+
+    WriteLog("EDS9 suffix map unavailable for ICN: " & icn &
+             ". Trying incoming Kafka payload.")
+
+    '=========================================================
+    ' STEP 2: Try to get suffix information from incoming JSON
+    '=========================================================
+
+    If Not String.IsNullOrWhiteSpace(incomingJsonPayload) Then
+
+        Try
+            Dim incomingObject As JObject =
+                JObject.Parse(incomingJsonPayload)
+
+            ' DataAttribute is itself a JSON string in the incoming message.
+            Dim dataAttributeToken As JToken =
+                incomingObject("DataAttribute")
+
+            Dim dataAttributeObject As JObject = Nothing
+
+            If dataAttributeToken IsNot Nothing Then
+
+                If dataAttributeToken.Type = JTokenType.String Then
+
+                    Dim dataAttributeText As String =
+                        dataAttributeToken.Value(Of String)()
+
+                    If Not String.IsNullOrWhiteSpace(dataAttributeText) Then
+                        dataAttributeObject = JObject.Parse(dataAttributeText)
+                    End If
+
+                ElseIf dataAttributeToken.Type = JTokenType.Object Then
+
+                    dataAttributeObject =
+                        TryCast(dataAttributeToken, JObject)
+
+                End If
+
+            End If
+
+            If dataAttributeObject IsNot Nothing Then
+
+                Dim requestObject As JObject =
+                    TryCast(dataAttributeObject("Request"), JObject)
+
+                If requestObject IsNot Nothing Then
+
+                    Dim incomingSuffixes As JArray =
+                        TryCast(requestObject("suffixes"), JArray)
+
+                    If incomingSuffixes IsNot Nothing Then
+
+                        For Each suffixToken As JToken In incomingSuffixes
+
+                            Dim suffixObject As JObject =
+                                TryCast(suffixToken, JObject)
+
+                            If suffixObject Is Nothing Then Continue For
+
+                            Dim suffixNumber As String =
+                                NormalizeSuffixNumber(
+                                    If(suffixObject("sfxNbr") Is Nothing,
+                                       String.Empty,
+                                       suffixObject("sfxNbr").ToString()))
+
+                            Dim suffixCode As String =
+                                If(suffixObject("sfxCd") Is Nothing,
+                                   String.Empty,
+                                   suffixObject("sfxCd").ToString().Trim())
+
+                            If suffixNumber = String.Empty Then Continue For
+                            If Not addedSuffixes.Add(suffixNumber) Then Continue For
+
+                            ' Incoming JSON fallback always uses OPEN.
+                            suffixMap.Add(New KafkaSuffixMapItem With {
+                                .SfxCd = suffixCode,
+                                .SfxNbr = suffixNumber,
+                                .SfxStatus = "OPEN"
+                            })
+
+                        Next
+
+                    End If
+                End If
+            End If
+
+        Catch ex As Exception
+
+            WriteLog("Unable to extract suffixes from incoming JSON for ICN: " &
+                     icn & ". Error: " & ex.Message)
+
+        End Try
+
+    End If
+
+    ' If incoming JSON provided suffixes, return them.
+    If suffixMap.Count > 0 Then
+        WriteLog("Suffix map successfully built from incoming JSON for ICN: " & icn)
+        Return suffixMap
+    End If
+
+    '=========================================================
+    ' STEP 3: Neither EDS9 nor incoming JSON has suffixes
+    '=========================================================
+
+    WriteLog("No suffixes found in EDS9 or incoming JSON for ICN: " &
+             icn & ". Applying default suffix 01 / CR / OPEN.")
+
+    suffixMap.Add(New KafkaSuffixMapItem With {
+        .SfxNbr = "01",
+        .SfxCd = "CR",
+        .SfxStatus = "OPEN"
+    })
+
+    Return suffixMap
+
+End Function
