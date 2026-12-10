@@ -1,0 +1,77 @@
+$ServiceName = "ClaimsKafkaConsumer"
+$ServerName  = $env:COMPUTERNAME
+$Service     = Get-Service -Name $ServiceName -ErrorAction SilentlyContinue
+
+# Exit if the service is currently running (Event 7036 fires on both Start and Stop)
+if ($null -eq $Service -or $Service.Status -eq 'Running') {
+    exit 0
+}
+
+# Wait 10 seconds to give Windows Service Recovery a chance to auto-restart it first
+Start-Sleep -Seconds 10
+$Service.Refresh()
+if ($Service.Status -eq 'Running') {
+    exit 0
+}
+
+# Grab the most recent error from the Application log (e.g., EventId 9 / SqlException)
+$LastError = Get-WinEvent -FilterHashtable @{
+    LogName   = 'Application'
+    Level     = 2 # Error
+    StartTime = (Get-Date).AddMinutes(-5)
+} -MaxEvents 1 -ErrorAction SilentlyContinue
+
+$ErrorDetails = if ($LastError) {
+    $LastError.Message.Substring(0, [Math]::Min(800, $LastError.Message.Length))
+} else {
+    "Service stopped without a recent Application error log (could be a manual stop or OS shutdown)."
+}
+
+$Timestamp = Get-Date -Format "yyyy-MM-dd HH:mm:ss"
+$Subject   = "CRITICAL: $ServiceName STOPPED on $ServerName"
+$Message   = "Service: $ServiceName`nServer: $ServerName`nTime: $Timestamp`n`nLatest Error Details:`n$ErrorDetails"
+
+# --- CHOOSE ONE NOTIFICATION CHANNEL BELOW ---
+
+# CHANNEL A: Microsoft Teams or Slack Incoming Webhook (Uses HTTPS Port 443)
+$WebhookUrl = "https://your-teams-or-slack-webhook-url"
+if ($WebhookUrl -ne "https://your-teams-or-slack-webhook-url") {
+    $Payload = @{ text = "🚨 **$Subject**`n``````$Message``````" } | ConvertTo-Json
+    Invoke-RestMethod -Uri $WebhookUrl -Method Post -Body $Payload -ContentType "application/json"
+}
+
+# CHANNEL B: Client Internal SMTP Email Relay (Uncomment if external webhooks are blocked)
+# Send-MailMessage `
+#     -From "noreply-alerts@clientdomain.com" `
+#     -To "your-support-team@wipro.com" `
+#     -Subject $Subject `
+#     -Body $Message `
+#     -SmtpServer "smtp.clientdomain.local" `
+#     -Port 25
+
+
+
+============================================================================================================================
+
+$TaskName = "AlertOnClaimsKafkaConsumerStop"
+
+# Trigger whenever Service Control Manager logs Event ID 7036 (Service state change)
+$CIMTriggerClass = Get-CimClass -ClassName MSFT_TaskEventTrigger -Namespace Root/Microsoft/Windows/TaskScheduler
+$Trigger = New-CimInstance -CimClass $CIMTriggerClass -ClientOnly
+$Trigger.Subscription = @"
+<QueryList>
+  <Query Id="0" Path="System">
+    <Select Path="System">*[System[Provider[@Name='Service Control Manager'] and (EventID=7036 or EventID=7031 or EventID=7034)]]</Select>
+  </Query>
+</QueryList>
+"@
+$Trigger.Enabled = $true
+
+$Action = New-ScheduledTaskAction -Execute "powershell.exe" -Argument '-NoProfile -ExecutionPolicy Bypass -File "C:\ProgramData\Wipro\AlertOnServiceStop.ps1"'
+$Principal = New-ScheduledTaskPrincipal -UserId "NT AUTHORITY\SYSTEM" -LogonType ServiceAccount -RunLevel Highest
+$Settings = New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -MultipleInstances Parallel
+
+Register-ScheduledTask -TaskName $TaskName -Trigger $Trigger -Action $Action -Principal $Principal -Settings $Settings -Force
+
+
+
