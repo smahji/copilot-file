@@ -1,0 +1,34 @@
+Public Sub RecordAllSuffixesStatus(icn As String, suffixStatus As String)
+
+    If mdlVar.CurrentICNEDS9 Is Nothing OrElse
+       mdlVar.CurrentICNEDS9.Length = 0 Then
+        Return
+    End If
+
+    For structureIndex As Integer =
+        mdlVar.CurrentICNEDS9.GetLowerBound(0) To
+        mdlVar.CurrentICNEDS9.GetUpperBound(0)
+
+        Dim suffixNumbers() As String =
+            mdlVar.CurrentICNEDS9(structureIndex).NBR
+
+        If suffixNumbers Is Nothing Then Continue For
+
+        For rowIndex As Integer =
+            suffixNumbers.GetLowerBound(0) To
+            suffixNumbers.GetUpperBound(0)
+
+            Dim suffixText As String = suffixNumbers(rowIndex)
+            Dim suffixNumber As Integer
+
+            If Integer.TryParse(If(suffixText, String.Empty).Trim(),
+                                suffixNumber) AndAlso suffixNumber > 0 Then
+
+                RecordSuffixStatus(icn, suffixNumber, suffixStatus)
+
+            End If
+
+        Next
+    Next
+
+End Sub
